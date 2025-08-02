@@ -7,6 +7,7 @@
 (define-constant err-already-certified (err u102))
 (define-constant err-invalid-score (err u103))
 (define-constant err-inspector-not-active (err u104))
+(define-constant err-invalid-input (err u105))
 
 (define-map chocolate-certifications
   { batch-id: (string-ascii 50) }
@@ -27,10 +28,11 @@
 )
 
 (define-public (add-inspector (inspector principal))
-  (begin
+  (let ((validated-inspector inspector))
     (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (asserts! (not (is-eq validated-inspector contract-owner)) err-invalid-input)
     (ok (map-set certified-inspectors
-      { inspector: inspector }
+      { inspector: validated-inspector }
       { is-active: true, certification-count: u0 }
     ))
   )
@@ -43,21 +45,36 @@
   (quality-score uint) 
   (origin-country (string-ascii 30)) 
   (is-organic bool))
-  (let ((inspector-data (unwrap! (map-get? certified-inspectors { inspector: tx-sender }) err-not-found)))
+  (let (
+    (validated-batch-id batch-id)
+    (validated-producer producer)
+    (validated-cocoa-percentage cocoa-percentage)
+    (validated-quality-score quality-score)
+    (validated-origin-country origin-country)
+    (validated-is-organic is-organic)
+    (inspector-data (unwrap! (map-get? certified-inspectors { inspector: tx-sender }) err-not-found))
+  )
+    ;; Validate inspector
     (asserts! (get is-active inspector-data) err-inspector-not-active)
-    (asserts! (and (>= quality-score u1) (<= quality-score u100)) err-invalid-score)
-    (asserts! (is-none (map-get? chocolate-certifications { batch-id: batch-id })) err-already-certified)
+
+    ;; Validate inputs
+    (asserts! (> (len validated-batch-id) u0) err-invalid-input)
+    (asserts! (not (is-eq validated-producer tx-sender)) err-invalid-input)
+    (asserts! (<= validated-cocoa-percentage u100) err-invalid-input)
+    (asserts! (and (>= validated-quality-score u1) (<= validated-quality-score u100)) err-invalid-score)
+    (asserts! (> (len validated-origin-country) u0) err-invalid-input)
+    (asserts! (is-none (map-get? chocolate-certifications { batch-id: validated-batch-id })) err-already-certified)
 
     (map-set chocolate-certifications
-      { batch-id: batch-id }
+      { batch-id: validated-batch-id }
       {
-        producer: producer,
-        cocoa-percentage: cocoa-percentage,
-        quality-score: quality-score,
+        producer: validated-producer,
+        cocoa-percentage: validated-cocoa-percentage,
+        quality-score: validated-quality-score,
         certification-date: block-height,
         certifier: tx-sender,
-        origin-country: origin-country,
-        is-organic: is-organic
+        origin-country: validated-origin-country,
+        is-organic: validated-is-organic
       }
     )
 
@@ -71,6 +88,7 @@
 (define-public (revoke-inspector (inspector principal))
   (let ((inspector-data (unwrap! (map-get? certified-inspectors { inspector: inspector }) err-not-found)))
     (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (asserts! (not (is-eq inspector contract-owner)) err-invalid-input)
     (ok (map-set certified-inspectors
       { inspector: inspector }
       (merge inspector-data { is-active: false })
